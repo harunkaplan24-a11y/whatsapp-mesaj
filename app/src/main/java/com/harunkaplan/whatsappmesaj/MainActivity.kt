@@ -2,6 +2,9 @@ package com.harunkaplan.whatsappmesaj
 
 import android.app.Activity
 import android.app.DatePickerDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -25,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var contactLabel: TextView
     private lateinit var appChoice: Spinner
     private lateinit var dateButton: Button
+    private lateinit var plansToggle: Button
     private var selectedPhoto: Uri? = null
     private var selectedNumber = ""
     private val chosenDate = Calendar.getInstance()
@@ -33,6 +37,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createNotificationChannel()
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 9001)
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,24,24,24) }
         page.addView(TextView(this).apply { text = "WhatsApp Mesaj Planlayıcı"; textSize = 25f })
         page.addView(TextView(this).apply { text = "Mesajı, fotoğrafı, alıcıyı ve gönderim tarihini seçerek plan oluştur."; textSize = 15f })
@@ -68,16 +74,30 @@ class MainActivity : Activity() {
         page.addView(time)
         daily = CheckBox(this).apply { text = "Her gün tekrarla"; isChecked = false }
         page.addView(daily)
+        daily.setOnCheckedChangeListener { _, checked -> dateButton.isEnabled = !checked; dateButton.alpha = if (checked) 0.45f else 1f }
         page.addView(Button(this).apply { text = "Planı kaydet"; setOnClickListener { savePlan() } })
         page.addView(Button(this).apply { text = "Erişilebilirlik ayarları"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
         page.addView(Button(this).apply { text = "Tam alarm izni"; setOnClickListener {
             if (android.os.Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
         } })
-        page.addView(TextView(this).apply { text = "Kayıtlı planlar"; textSize = 20f })
-        plans = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        plansToggle = Button(this).apply { text = "Kayıtlı planları göster"; setOnClickListener {
+            val show = plans.visibility != android.view.View.VISIBLE
+            plans.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+            text = if (show) "Kayıtlı planları gizle" else "Kayıtlı planları göster"
+            refresh()
+        } }
+        page.addView(plansToggle)
+        plans = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = android.view.View.GONE }
         page.addView(plans)
         setContentView(ScrollView(this).apply { addView(page) })
         refresh()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel("delivery_status", "Mesaj durumu", NotificationManager.IMPORTANCE_DEFAULT)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
     }
 
     private fun dateText(): String = SimpleDateFormat("dd.MM.yyyy", Locale("tr","TR")).format(chosenDate.time)
@@ -128,6 +148,7 @@ class MainActivity : Activity() {
         if (!::plans.isInitialized) return
         plans.removeAllViews()
         val all = JSONArray(prefs.getString("items","[]"))
+        if (all.length() == 0) { plans.addView(TextView(this).apply { text = "Henüz kayıtlı plan yok." }); return }
         for (i in 0 until all.length()) {
             val p = all.getJSONObject(i)
             val date = "%02d.%02d.%04d".format(p.optInt("day",1),p.optInt("month",0)+1,p.optInt("year",Calendar.getInstance().get(Calendar.YEAR)))
