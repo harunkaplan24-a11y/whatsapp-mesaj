@@ -12,7 +12,9 @@ object Scheduler {
     fun schedule(context: Context, plan: JSONObject) {
         val id = plan.getInt("id")
         val intent = Intent(context,AlarmReceiver::class.java)
-            .putExtra("id",id).putExtra("text",plan.getString("text")).putExtra("daily",plan.getBoolean("daily"))
+            .putExtra("id",id).putExtra("text",plan.optString("text"))
+            .putExtra("photoUri",plan.optString("photoUri"))
+            .putExtra("daily",plan.getBoolean("daily"))
         val pi = PendingIntent.getBroadcast(context,id,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val at = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY,plan.getInt("hour")); set(Calendar.MINUTE,plan.getInt("minute")); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0)
