@@ -8,14 +8,16 @@ import org.json.JSONArray
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val text = intent.getStringExtra("text") ?: return
+        val text = intent.getStringExtra("text") ?: ""
+        val photoUri = intent.getStringExtra("photoUri") ?: ""
         val id = intent.getIntExtra("id",0)
-        context.getSharedPreferences("pending",0).edit().putString("text",text).putInt("id",id).apply()
+        context.getSharedPreferences("pending",0).edit()
+            .putString("text",text).putString("photoUri",photoUri).putInt("id",id).apply()
         val launch = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
         if (launch != null) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try { context.startActivity(launch) } catch (_: Exception) {
-                Toast.makeText(context,"Mesaj zamanı geldi. WhatsApp'ı açıp hedef sohbeti ekranda tut.",Toast.LENGTH_LONG).show()
+                Toast.makeText(context,"Plan zamanı geldi. WhatsApp'ı açıp hedef sohbeti seç.",Toast.LENGTH_LONG).show()
             }
         } else Toast.makeText(context,"WhatsApp bulunamadı.",Toast.LENGTH_LONG).show()
         if (intent.getBooleanExtra("daily",false)) {
