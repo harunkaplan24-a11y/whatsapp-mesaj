@@ -1,0 +1,32 @@
+package com.harunkaplan.whatsappmesaj
+
+import android.accessibilityservice.AccessibilityService
+import android.os.Bundle
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+
+class WhatsAppAccessibilityService : AccessibilityService() {
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.packageName?.toString() != "com.whatsapp") return
+        val pending = getSharedPreferences("pending",0)
+        val text = pending.getString("text",null) ?: return
+        val root = rootInActiveWindow ?: return
+        val field = findEditable(root) ?: return
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text) }
+        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)) return
+        val send = findSend(root) ?: return
+        if (send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) pending.edit().remove("text").remove("id").apply()
+    }
+    private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (n.isEditable && n.isVisibleToUser) return n
+        for (i in 0 until n.childCount) findEditable(n.getChild(i))?.let { return it }
+        return null
+    }
+    private fun findSend(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val label = (n.contentDescription?.toString() ?: n.text?.toString() ?: "").lowercase()
+        if (n.isClickable && (label.contains("send") || label.contains("gönder"))) return n
+        for (i in 0 until n.childCount) findSend(n.getChild(i))?.let { return it }
+        return null
+    }
+    override fun onInterrupt() {}
+}
