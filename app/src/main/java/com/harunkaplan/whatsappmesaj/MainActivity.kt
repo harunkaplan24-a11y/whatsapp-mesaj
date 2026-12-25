@@ -1,14 +1,19 @@
 package com.harunkaplan.whatsappmesaj
 
 import android.app.Activity
+import android.app.DatePickerDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("plans", MODE_PRIVATE) }
@@ -17,18 +22,33 @@ class MainActivity : Activity() {
     private lateinit var time: TimePicker
     private lateinit var daily: CheckBox
     private lateinit var photoLabel: TextView
+    private lateinit var contactLabel: TextView
+    private lateinit var appChoice: Spinner
+    private lateinit var dateButton: Button
     private var selectedPhoto: Uri? = null
+    private var selectedNumber = ""
+    private val chosenDate = Calendar.getInstance()
 
-    companion object { private const val PICK_PHOTO = 4102 }
+    companion object { private const val PICK_PHOTO = 4102; private const val PICK_CONTACT = 4103 }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,24,24,24) }
-        page.addView(TextView(this).apply { text = "WhatsApp Hatırlatıcı"; textSize = 25f })
-        page.addView(TextView(this).apply { text = "Zamanı gelince WhatsApp paylaşım ekranını açar. Fotoğrafı dosyalardan seçebilirsin."; textSize = 15f })
+        page.addView(TextView(this).apply { text = "WhatsApp Mesaj Planlayıcı"; textSize = 25f })
+        page.addView(TextView(this).apply { text = "Mesajı, fotoğrafı, alıcıyı ve gönderim tarihini seçerek plan oluştur."; textSize = 15f })
+        page.addView(TextView(this).apply { text = "Gönderilecek uygulama"; textSize = 16f })
+        appChoice = Spinner(this)
+        appChoice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("WhatsApp", "WhatsApp Business"))
+        page.addView(appChoice)
+        page.addView(Button(this).apply { text = "Telefon rehberinden kişi seç"; setOnClickListener {
+            try { startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI), PICK_CONTACT) }
+            catch (_: Exception) { Toast.makeText(this@MainActivity,"Kişi seçici açılamadı.",Toast.LENGTH_SHORT).show() }
+        } })
+        contactLabel = TextView(this).apply { text = "Alıcı seçilmedi" }
+        page.addView(contactLabel)
         message = EditText(this).apply { hint = "Gönderilecek mesaj"; minLines = 3; gravity = Gravity.TOP }
         page.addView(message)
-        page.addView(Button(this).apply { text = "Fotoğraf seç (Dosyalar)"; setOnClickListener {
+        page.addView(Button(this).apply { text = "Fotoğraf seç (Telefon Dosyaları)"; setOnClickListener {
             val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
@@ -38,13 +58,19 @@ class MainActivity : Activity() {
         photoLabel = TextView(this).apply { text = "Fotoğraf seçilmedi" }
         page.addView(photoLabel)
         page.addView(Button(this).apply { text = "Fotoğrafı kaldır"; setOnClickListener { selectedPhoto=null; photoLabel.text="Fotoğraf seçilmedi" } })
+        dateButton = Button(this).apply { text = dateText(); setOnClickListener { DatePickerDialog(this@MainActivity,
+            { _, y, m, d -> chosenDate.set(y,m,d); text=dateText() },
+            chosenDate.get(Calendar.YEAR),chosenDate.get(Calendar.MONTH),chosenDate.get(Calendar.DAY_OF_MONTH)).show() } }
+        page.addView(TextView(this).apply { text = "Gönderim tarihi" })
+        page.addView(dateButton)
+        page.addView(TextView(this).apply { text = "Gönderim saati" })
         time = TimePicker(this).apply { setIs24HourView(true) }
         page.addView(time)
-        daily = CheckBox(this).apply { text = "Her gün tekrarla"; isChecked = true }
+        daily = CheckBox(this).apply { text = "Her gün tekrarla"; isChecked = false }
         page.addView(daily)
         page.addView(Button(this).apply { text = "Planı kaydet"; setOnClickListener { savePlan() } })
-        page.addView(Button(this).apply { text = "Erişilebilirlik iznini aç"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
-        page.addView(Button(this).apply { text = "Tam alarm iznini aç"; setOnClickListener {
+        page.addView(Button(this).apply { text = "Erişilebilirlik ayarları"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
+        page.addView(Button(this).apply { text = "Tam alarm izni"; setOnClickListener {
             if (android.os.Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
         } })
         page.addView(TextView(this).apply { text = "Kayıtlı planlar"; textSize = 20f })
@@ -54,30 +80,47 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    @Deprecated("Deprecated in Android API; retained for broad device compatibility")
+    private fun dateText(): String = SimpleDateFormat("dd.MM.yyyy", Locale("tr","TR")).format(chosenDate.time)
+
+    @Deprecated("Deprecated Android API retained for compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == PICK_PHOTO && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == PICK_PHOTO) {
+            val uri = data.data ?: return
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
-            selectedPhoto = uri
-            photoLabel.text = "Seçilen fotoğraf: " + (uri.lastPathSegment ?: "Fotoğraf")
+            selectedPhoto = uri; photoLabel.text = "Fotoğraf seçildi: " + (uri.lastPathSegment ?: "Görsel")
+        } else if (requestCode == PICK_CONTACT) {
+            val uri = data.data ?: return
+            contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null,null,null)?.use { c ->
+                if (c.moveToFirst()) {
+                    selectedNumber = c.getString(0)?.replace(Regex("[^0-9+]"),"") ?: ""
+                    val name = c.getString(1) ?: "Kişi"
+                    contactLabel.text = "$name • $selectedNumber"
+                }
+            }
         }
     }
 
     private fun savePlan() {
         val body = message.text.toString().trim()
         if (body.isEmpty() && selectedPhoto == null) { Toast.makeText(this,"Mesaj veya fotoğraf ekle.",Toast.LENGTH_SHORT).show(); return }
+        if (selectedNumber.isBlank()) { Toast.makeText(this,"Önce rehberden alıcı seç.",Toast.LENGTH_SHORT).show(); return }
         val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
         val hour = if (android.os.Build.VERSION.SDK_INT >= 23) time.hour else time.currentHour
         val minute = if (android.os.Build.VERSION.SDK_INT >= 23) time.minute else time.currentMinute
+        val cal = (chosenDate.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY,hour); set(Calendar.MINUTE,minute); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0) }
+        if (cal.timeInMillis <= System.currentTimeMillis()) { Toast.makeText(this,"Geçmiş bir tarih ve saat seçtin.",Toast.LENGTH_SHORT).show(); return }
+        val pkg = if (appChoice.selectedItemPosition == 1) "com.whatsapp.w4b" else "com.whatsapp"
         val item = JSONObject().put("id",id).put("text",body).put("hour",hour).put("minute",minute)
+            .put("year",cal.get(Calendar.YEAR)).put("month",cal.get(Calendar.MONTH)).put("day",cal.get(Calendar.DAY_OF_MONTH))
             .put("daily",daily.isChecked).put("photoUri",selectedPhoto?.toString() ?: "")
-        val all = JSONArray(prefs.getString("items","[]"))
-        all.put(item); prefs.edit().putString("items",all.toString()).apply()
+            .put("phone",selectedNumber).put("package",pkg)
+        val all = JSONArray(prefs.getString("items","[]")); all.put(item)
+        prefs.edit().putString("items",all.toString()).apply()
         Scheduler.schedule(this,item)
         message.text.clear(); selectedPhoto=null; photoLabel.text="Fotoğraf seçilmedi"
-        Toast.makeText(this,"Plan kaydedildi. Fotoğraflı plan zamanı gelince WhatsApp paylaşım ekranını açar; alıcıyı seçip Gönder'e dokunman gerekir.",Toast.LENGTH_LONG).show()
+        Toast.makeText(this,"Plan kaydedildi. WhatsApp'ın otomatik ve ekran kapalı gönderimi Android tarafından garanti edilmez; fotoğraflı gönderimde son onay gerekebilir.",Toast.LENGTH_LONG).show()
         refresh()
     }
 
@@ -87,9 +130,12 @@ class MainActivity : Activity() {
         val all = JSONArray(prefs.getString("items","[]"))
         for (i in 0 until all.length()) {
             val p = all.getJSONObject(i)
-            val hasPhoto = p.optString("photoUri").isNotBlank()
-            plans.addView(TextView(this).apply { text = "%02d:%02d  %s%s".format(p.getInt("hour"),p.getInt("minute"),p.optString("text"),if(hasPhoto) " [Fotoğraf]" else "") + if(p.getBoolean("daily")) " (her gün)" else "" })
-            plans.addView(Button(this).apply { text = "Sil"; setOnClickListener {
+            val date = "%02d.%02d.%04d".format(p.optInt("day",1),p.optInt("month",0)+1,p.optInt("year",Calendar.getInstance().get(Calendar.YEAR)))
+            val photo = if(p.optString("photoUri").isNotBlank()) " • Fotoğraf" else ""
+            val target = p.optString("phone")
+            plans.addView(TextView(this).apply { text = "$date  %02d:%02d • $target%s".format(p.getInt("hour"),p.getInt("minute"),photo) + if(p.optBoolean("daily")) " • Her gün" else "" })
+            plans.addView(TextView(this).apply { text = p.optString("text") })
+            plans.addView(Button(this).apply { text = "Planı sil"; setOnClickListener {
                 val updated = JSONArray()
                 for (j in 0 until all.length()) if (all.getJSONObject(j).getInt("id") != p.getInt("id")) updated.put(all.getJSONObject(j))
                 prefs.edit().putString("items",updated.toString()).apply()
