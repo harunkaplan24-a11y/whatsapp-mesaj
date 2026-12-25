@@ -1,6 +1,7 @@
 package com.harunkaplan.whatsappmesaj
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createNotificationChannel()
+        askAccessibilityPermissionOnFirstLaunch()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 9001)
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,24,24,24) }
         page.addView(TextView(this).apply { text = "WhatsApp Mesaj Planlayıcı"; textSize = 25f })
@@ -76,7 +78,7 @@ class MainActivity : Activity() {
         page.addView(daily)
         daily.setOnCheckedChangeListener { _, checked -> dateButton.isEnabled = !checked; dateButton.alpha = if (checked) 0.45f else 1f }
         page.addView(Button(this).apply { text = "Planı kaydet"; setOnClickListener { savePlan() } })
-        page.addView(Button(this).apply { text = "Erişilebilirlik ayarları"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
+        page.addView(Button(this).apply { text = "Erişilebilirlik iznini ayarla"; setOnClickListener { openAccessibilitySettings() } })
         page.addView(Button(this).apply { text = "Tam alarm izni"; setOnClickListener {
             if (android.os.Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
         } })
@@ -91,6 +93,27 @@ class MainActivity : Activity() {
         page.addView(plans)
         setContentView(ScrollView(this).apply { addView(page) })
         refresh()
+    }
+
+    private fun askAccessibilityPermissionOnFirstLaunch() {
+        val setupPrefs = getSharedPreferences("setup", MODE_PRIVATE)
+        if (setupPrefs.getBoolean("accessibility_prompt_shown", false)) return
+        setupPrefs.edit().putBoolean("accessibility_prompt_shown", true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("Arka planda otomatik işlem izni")
+            .setMessage("Uygulamanın belirlediğin saatte WhatsApp'ta senin adına işlem yapabilmesi için Erişilebilirlik Hizmeti izni gerekiyor. İzin verdiğinde Android'in Erişilebilirlik ayarları açılacak; hizmeti oradan kendin etkinleştireceksin. İzin vermek istiyor musun?")
+            .setPositiveButton("Evet, ayarlara git") { _, _ -> openAccessibilitySettings() }
+            .setNegativeButton("Şimdi değil", null)
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun openAccessibilitySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Erişilebilirlik ayarları açılamadı. Telefon Ayarları içinden Erişilebilirlik bölümünü aç.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun createNotificationChannel() {
