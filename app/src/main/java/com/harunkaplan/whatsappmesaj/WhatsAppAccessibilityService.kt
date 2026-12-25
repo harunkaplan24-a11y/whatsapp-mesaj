@@ -15,17 +15,24 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var activeId = -1
     private var attempts = 0
     private var working = false
+    private var recipientSelected = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pending = getSharedPreferences("pending", 0)
         val target = pending.getString("package", "com.whatsapp") ?: "com.whatsapp"
         if (event?.packageName?.toString() != target) return
         val text = pending.getString("text", "") ?: ""
-        if (text.isBlank()) return
+        val photo = pending.getString("photoUri", "") ?: ""
+        if (text.isBlank() && photo.isBlank()) return
         val id = pending.getInt("id", 0)
-        if (working && activeId == id) return
+        if (working && activeId == id) {
+            handler.removeCallbacks(retryTask)
+            handler.post(retryTask)
+            return
+        }
         activeId = id
         attempts = 0
+        recipientSelected = false
         working = true
         handler.removeCallbacks(retryTask)
         handler.post(retryTask)
@@ -35,61 +42,151 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         override fun run() {
             val pending = getSharedPreferences("pending", 0)
             val text = pending.getString("text", "") ?: ""
+            val photo = pending.getString("photoUri", "") ?: ""
+            val phone = pending.getString("phone", "") ?: ""
             val id = pending.getInt("id", 0)
             val target = pending.getString("package", "com.whatsapp") ?: "com.whatsapp"
-            if (text.isBlank() || id != activeId) { working = false; return }
-            if (rootInActiveWindow?.packageName?.toString() != target) {
-                retryLater(); return
+            if ((text.isBlank() && photo.isBlank()) || id != activeId) {
+                working = false
+                return
+            }
+            val root = rootInActiveWindow
+            if (root?.packageName?.toString() != target) {
+                retryLater()
+                return
             }
 
-            val root = rootInActiveWindow
-            val field = root?.let { findEditable(it) }
+            if (photo.isNotBlank()) {
+                processPhoto(root, phone, id)
+                return
+            }
+
+            val field = findEditable(root)
             if (field == null) { retryLater(); return }
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
             if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                retryLater(); return
+                retryLater()
+                return
             }
-
             handler.postDelayed({
                 val freshRoot = rootInActiveWindow
-                if (freshRoot?.packageName?.toString() != target) { retryLater(); return@postDelayed }
-                val send = freshRoot.let { findSend(it) }
+                if (freshRoot?.packageName?.toString() != target) {
+                    retryLater()
+                    return@postDelayed
+                }
+                val send = findSend(freshRoot)
                 if (send != null && send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    showStatus("Mesaj gönderme işlemi başlatıldı",
-                        "Program WhatsApp'taki Gönder düğmesine bastı. Teslim edildiği anlamına gelmez.", id)
-                    pending.edit().remove("text").remove("id").apply()
-                    working = false
+                    sent(id, "Mesaj gönderme işlemi başlatıldı",
+                        "Program WhatsApp'taki Gönder düğmesine bastı. Teslim edildiği anlamına gelmez.")
                 } else retryLater()
-            }, 350)
+            }, 500)
         }
+    }
+
+    private fun processPhoto(root: AccessibilityNodeInfo, phone: String, id: Int) {
+        if (!recipientSelected) {
+            val digits = phone.filter { it.isDigit() }
+            val key = if (digits.length >= 7) digits.takeLast(7) else digits
+            val match = if (key.isNotBlank()) findPhoneMatch(root, key) else null
+            if (match != null) {
+                val clickable = clickableParent(match) ?: match
+                if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    recipientSelected = true
+                    handler.postDelayed(retryTask, 900)
+                    return
+                }
+            }
+            // Bazı WhatsApp sürümlerinde alıcı arama alanı bulunur.
+            val search = findSearchField(root)
+            if (search != null && phone.isNotBlank()) {
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, phone)
+                }
+                if (search.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    retryLater()
+                    return
+                }
+            }
+            retryLater()
+            return
+        }
+
+        val send = findSend(root)
+        if (send != null && send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            sent(id, "Fotoğraf gönderme işlemi başlatıldı",
+                "Program WhatsApp'taki Gönder düğmesine bastı. Teslim edildiği anlamına gelmez.")
+            return
+        }
+
+        val next = findContinue(root)
+        if (next != null && next.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            handler.postDelayed(retryTask, 900)
+            return
+        }
+        retryLater()
+    }
+
+    private fun sent(id: Int, title: String, body: String) {
+        showStatus(title, body, id)
+        getSharedPreferences("pending", 0).edit()
+            .remove("text").remove("photoUri").remove("phone").remove("id").apply()
+        working = false
+        handler.removeCallbacks(retryTask)
     }
 
     private fun retryLater() {
         attempts++
-        if (attempts >= 20) {
-            showStatus("Mesaj gönderilemedi",
-                "WhatsApp sohbetinde mesaj alanı veya Gönder düğmesi bulunamadı. Ekranı ve erişilebilirlik iznini kontrol et.", activeId)
+        if (attempts >= 30) {
+            showStatus("Otomatik gönderim tamamlanamadı",
+                "WhatsApp ekranında alıcı veya Gönder düğmesi bulunamadı. Telefonun kilidini açıp WhatsApp ve erişilebilirlik iznini kontrol et.", activeId)
             working = false
             return
         }
-        handler.postDelayed(retryTask, 500)
+        handler.removeCallbacks(retryTask)
+        handler.postDelayed(retryTask, 700)
     }
 
     private fun showStatus(title: String, body: String, id: Int) {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel("delivery_status") == null) {
-            manager.createNotificationChannel(android.app.NotificationChannel("delivery_status", "Mesaj durumu", NotificationManager.IMPORTANCE_DEFAULT))
+            manager.createNotificationChannel(android.app.NotificationChannel(
+                "delivery_status", "Mesaj durumu", NotificationManager.IMPORTANCE_DEFAULT))
         }
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "delivery_status") else Notification.Builder(this)
-        builder.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(body).setAutoCancel(true)
+        val builder = if (Build.VERSION.SDK_INT >= 26)
+            Notification.Builder(this, "delivery_status") else Notification.Builder(this)
+        builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title).setContentText(body).setAutoCancel(true)
         manager.notify(if (id == 0) 9000 else id, builder.build())
     }
 
     private fun findEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         if (node.isEditable && node.isVisibleToUser && node.isEnabled) return node
         for (i in 0 until node.childCount) findEditable(node.getChild(i))?.let { return it }
+        return null
+    }
+
+    private fun findSearchField(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isEditable && node.isVisibleToUser && node.isEnabled) return node
+        for (i in 0 until node.childCount) findSearchField(node.getChild(i))?.let { return it }
+        return null
+    }
+
+    private fun findPhoneMatch(node: AccessibilityNodeInfo, digits: String): AccessibilityNodeInfo? {
+        val visible = ((node.text?.toString() ?: "") + " " +
+            (node.contentDescription?.toString() ?: "")).filter { it.isDigit() }
+        if (visible.contains(digits) && node.isVisibleToUser) return node
+        for (i in 0 until node.childCount) findPhoneMatch(node.getChild(i), digits)?.let { return it }
+        return null
+    }
+
+    private fun clickableParent(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = node
+        repeat(6) {
+            if (current?.isClickable == true && current.isEnabled) return current
+            current = current?.parent
+        }
         return null
     }
 
@@ -100,6 +197,14 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             (label == "send" || label == "gönder" || label.contains("send message") ||
              label.contains("mesaj gönder") || id.contains("send"))) return node
         for (i in 0 until node.childCount) findSend(node.getChild(i))?.let { return it }
+        return null
+    }
+
+    private fun findContinue(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val label = (node.contentDescription?.toString() ?: node.text?.toString() ?: "").lowercase()
+        if (node.isClickable && node.isEnabled &&
+            (label == "next" || label == "ileri" || label == "tamam" || label == "done")) return node
+        for (i in 0 until node.childCount) findContinue(node.getChild(i))?.let { return it }
         return null
     }
 
