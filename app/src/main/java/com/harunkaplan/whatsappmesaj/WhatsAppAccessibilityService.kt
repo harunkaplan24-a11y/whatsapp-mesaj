@@ -168,7 +168,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     }
 
     private fun findSearchField(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (node.isEditable && node.isVisibleToUser && node.isEnabled) return node
+        val hint = node.hintText?.toString()?.lowercase() ?: ""
+        val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: "").lowercase()
+        val viewId = node.viewIdResourceName?.lowercase() ?: ""
+        val isSearch = hint.contains("search") || hint.contains("ara") ||
+            label.contains("search") || label.contains("ara") || viewId.contains("search")
+        if (node.isEditable && node.isVisibleToUser && node.isEnabled && isSearch) return node
         for (i in 0 until node.childCount) findSearchField(node.getChild(i))?.let { return it }
         return null
     }
@@ -203,7 +208,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private fun findContinue(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val label = (node.contentDescription?.toString() ?: node.text?.toString() ?: "").lowercase()
         if (node.isClickable && node.isEnabled &&
-            (label == "next" || label == "ileri" || label == "tamam" || label == "done")) return node
+            (label == "next" || label == "ileri" || label == "tamam" || label == "done" ||
+             label == "forward" || label == "ilet" || label == "paylaş")) return node
         for (i in 0 until node.childCount) findContinue(node.getChild(i))?.let { return it }
         return null
     }
