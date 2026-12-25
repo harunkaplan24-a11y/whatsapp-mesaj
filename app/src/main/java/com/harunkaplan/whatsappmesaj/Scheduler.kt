@@ -14,11 +14,14 @@ object Scheduler {
         val intent = Intent(context,AlarmReceiver::class.java)
             .putExtra("id",id).putExtra("text",plan.optString("text"))
             .putExtra("photoUri",plan.optString("photoUri"))
-            .putExtra("daily",plan.getBoolean("daily"))
+            .putExtra("phone",plan.optString("phone"))
+            .putExtra("package",plan.optString("package","com.whatsapp"))
+            .putExtra("daily",plan.optBoolean("daily"))
         val pi = PendingIntent.getBroadcast(context,id,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val at = Calendar.getInstance().apply {
+            set(plan.optInt("year",get(Calendar.YEAR)),plan.optInt("month",get(Calendar.MONTH)),plan.optInt("day",get(Calendar.DAY_OF_MONTH)))
             set(Calendar.HOUR_OF_DAY,plan.getInt("hour")); set(Calendar.MINUTE,plan.getInt("minute")); set(Calendar.SECOND,0); set(Calendar.MILLISECOND,0)
-            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR,1)
+            if (timeInMillis <= System.currentTimeMillis() && plan.optBoolean("daily")) add(Calendar.DAY_OF_YEAR,1)
         }.timeInMillis
         val alarm = context.getSystemService(AlarmManager::class.java)
         if (Build.VERSION.SDK_INT >= 23) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi) else alarm.setExact(AlarmManager.RTC_WAKEUP,at,pi)
