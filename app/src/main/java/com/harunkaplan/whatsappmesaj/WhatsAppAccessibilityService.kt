@@ -9,18 +9,18 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 class WhatsAppAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.packageName?.toString() != "com.whatsapp") return
         val pending = getSharedPreferences("pending",0)
+        val targetPackage = pending.getString("package","com.whatsapp") ?: "com.whatsapp"
+        if (event?.packageName?.toString() != targetPackage) return
         val text = pending.getString("text","") ?: ""
         val photoText = pending.getString("photoUri","") ?: ""
         if (photoText.isNotBlank()) {
             try {
                 val uri = Uri.parse(photoText)
                 val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/*"
-                    putExtra(Intent.EXTRA_STREAM,uri)
+                    type = "image/*"; putExtra(Intent.EXTRA_STREAM,uri)
                     if (text.isNotBlank()) putExtra(Intent.EXTRA_TEXT,text)
-                    setPackage("com.whatsapp")
+                    setPackage(targetPackage)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(share)
